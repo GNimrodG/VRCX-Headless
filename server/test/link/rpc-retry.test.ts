@@ -176,7 +176,7 @@ describe('link rpc retries', () => {
         expect(error).toMatchObject({ alreadyToasted: true });
         expect(interrupted.actions.toast.mock.calls).toEqual([['warning', RPC_TOASTS.interrupted]]);
         const noBody = setUp(() => failed('done', 'doneNoBody'));
-        await settle(noBody.link.rpc('apikeys', 'create', ['label']), 1_000);
+        await settle(noBody.link.rpc(...WRITE), 1_000);
         expect(noBody.actions.toast.mock.calls).toEqual([['success', RPC_TOASTS.savedNoReply]]);
     });
 });

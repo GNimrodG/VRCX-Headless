@@ -25,7 +25,6 @@ export type RpcTarget =
     | 'update'
     | 'usercache'
     | 'entitycache'
-    | 'apikeys'
     | 'tempAutoAccept'
     | 'recap';
 
@@ -87,8 +86,6 @@ export function isReadCall(target: string, method: string, args: readonly unknow
             const verb = (args[0] as { method?: unknown } | undefined)?.method;
             return typeof verb !== 'string' || verb.toUpperCase() === 'GET';
         }
-        case 'apikeys':
-            return method === 'list';
         case 'tempAutoAccept':
             return method === 'get';
         default:
