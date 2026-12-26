@@ -2,6 +2,20 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.30.0 (2026-12-26)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Fix the Windows taskbar menu signing the app out, and the tray menu flickering ([#120](https://github.com/matty/VRCX-Headless/pull/120)) by [@matty](https://github.com/matty)
+- Fix five bugs in sign-in, updates, the desktop outbox and server switching (#122) (38e08e0)
+
+### Client-only changes
+
+- Speed up Favorite Worlds and Charts, and record skipped upstream changes ([#118](https://github.com/matty/VRCX-Headless/pull/118)) by [@matty](https://github.com/matty)
+- Underline the section headings of menus in the New UI ([#121](https://github.com/matty/VRCX-Headless/pull/121)) by [@matty](https://github.com/matty)
+
 ## v20261114.29.0 (2026-12-26)
 
 The server container must be redeployed for this release.
