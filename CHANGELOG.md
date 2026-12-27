@@ -2,6 +2,23 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.31.0 (2026-12-27)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Cut CI time on pull requests, and start a logged-out server at once ([#124](https://github.com/matty/VRCX-Headless/pull/124)) by [@matty](https://github.com/matty)
+- Restructure the README and the docs ([#126](https://github.com/matty/VRCX-Headless/pull/126)) by [@matty](https://github.com/matty)
+- Update dependencies with known security holes ([#128](https://github.com/matty/VRCX-Headless/pull/128)) by [@matty](https://github.com/matty)
+- Fix fifteen bugs in the desktop client, caches, resync and New UI ([#129](https://github.com/matty/VRCX-Headless/pull/129)) by [@matty](https://github.com/matty)
+- Invite, join or request an invite in one click, from any device ([#134](https://github.com/matty/VRCX-Headless/pull/134)) by [@matty](https://github.com/matty)
+- Add an Event Timeline page for group events ([#123](https://github.com/matty/VRCX-Headless/pull/123)) by [@GNimrodG](https://github.com/GNimrodG)
+
+### Client-only changes
+
+- Keep a table heading in line while it is dragged (New UI) ([#132](https://github.com/matty/VRCX-Headless/pull/132)) by [@matty](https://github.com/matty)
+
 ## v20261114.30.0 (2026-12-26)
 
 The server container must be redeployed for this release.
