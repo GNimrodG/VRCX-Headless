@@ -6,9 +6,10 @@
 import { ref } from 'vue';
 
 import { groupRequest } from '../../api';
+import { queryClient, queryKeys } from '../../queries';
 import { processBulk } from '../../services/request';
 import { useGroupStore, useUserStore } from '../../stores';
-import { midnightAfter } from './timelineLayout';
+import { eventSpan, midnightAfter } from './timelineLayout';
 
 const ASK_AGAIN_AFTER_MS = 5 * 60_000;
 const PAGE_SIZE = 100;
@@ -20,10 +21,18 @@ const REQUESTS = {
 };
 
 /**
- * `isOutdated` once a newer request for it failed: it is asked for again, and shown if that fails too.
- *
- * @type {Map<string, { askedAt: number; source: string; events: Promise<any[]>; isOutdated?: boolean }>}
+ * @typedef {object} Month
+ * @property {number} askedAt
+ * @property {string} source
+ * @property {string} name As `2026-12`
+ * @property {number} revision What was edited here since is not in it
+ * @property {Promise<any[]>} events
+ * @property {boolean} [isLoaded]
+ * @property {boolean} [isOutdated] Once a newer request for it failed: it is asked for again, and shown if that fails
+ *   too
+ * @property {Month} [earlier] The last answer, kept until this one is there
  */
+/** @type {Map<string, Month>} */
 const months = new Map();
 
 /**
@@ -65,36 +74,58 @@ async function requestMonth(source, month) {
     return events;
 }
 
-/** Another account, or an event created or edited here, makes everything kept out of date. */
-const keyStart = () => `${useUserStore().currentUser.id}:${useGroupStore().groupEventRevision}:`;
+/** Nothing that is kept is for another account. */
+const keyStart = () => `${useUserStore().currentUser.id}:`;
 
 /**
- * @returns {{ key: string; events: Promise<any[]>; earlier?: Promise<any[]> }} `earlier` is what to show if `events`
- *   fails
+ * @returns {{ key: string; month: Month }}
  */
-function getMonth(source, month, isForced) {
-    const key = `${keyStart()}${source}:${month}`;
+function getMonth(source, name, isForced) {
+    const key = `${keyStart()}${source}:${name}`;
     const kept = months.get(key);
-    if (kept && !isForced && !kept.isOutdated && kept.askedAt >= Date.now() - ASK_AGAIN_AFTER_MS) {
-        return { key, events: kept.events };
+    const revision = useGroupStore().groupEventRevision;
+    const isCurrent =
+        kept && !kept.isOutdated && kept.revision === revision && kept.askedAt >= Date.now() - ASK_AGAIN_AFTER_MS;
+    if (isCurrent && !isForced) {
+        return { key, month: kept };
     }
-    const entry = { askedAt: Date.now(), source, events: requestMonth(source, month) };
-    months.set(key, entry);
-    entry.events.catch(() => {
-        if (months.get(key) !== entry) {
-            return;
+    /** @type {Month} */
+    const month = {
+        askedAt: Date.now(),
+        source,
+        name,
+        revision,
+        events: requestMonth(source, name),
+        earlier: kept?.isLoaded ? kept : kept?.earlier
+    };
+    months.set(key, month);
+    month.events.then(
+        () => {
+            month.isLoaded = true;
+            month.earlier = undefined;
+        },
+        () => {
+            if (months.get(key) !== month) {
+                return;
+            }
+            if (month.earlier) {
+                month.earlier.isOutdated = true;
+                months.set(key, month.earlier);
+            } else {
+                months.delete(key);
+            }
         }
-        if (kept) {
-            months.set(key, { ...kept, isOutdated: true });
-        } else {
-            months.delete(key);
-        }
-    });
-    return { key, events: entry.events, earlier: kept?.events };
+    );
+    return { key, month };
 }
 
-/** What a request has given, or nothing while it is still going on or when it failed. */
-const answerSoFar = (events) => Promise.race([events, Promise.resolve([])]).catch(() => []);
+/** What there is of a month without waiting for it: its last answer since an edit while a newer one is on its way. */
+async function answerSoFar({ isLoaded, events, earlier, revision }) {
+    if (isLoaded) {
+        return events;
+    }
+    return earlier?.revision === revision ? earlier.events : [];
+}
 
 /**
  * @param {{ from: Date; to: Date }} range
@@ -112,17 +143,15 @@ export async function loadGroupEvents(range, { withFeatured = false, isForced = 
     }
     const sources = withFeatured ? ['groups', 'following', 'featured'] : ['groups', 'following'];
     const asked = sources.flatMap((source) =>
-        monthsOf(range).map((month) => ({ source, ...getMonth(source, month, isForced) }))
+        monthsOf(range).map((name) => ({ source, ...getMonth(source, name, isForced) }))
     );
     let hasFailed = false;
     const answers = await Promise.all(
-        asked.map(({ events, earlier = [] }) =>
-            events
-                .catch(async () => {
-                    hasFailed = true;
-                    return await earlier;
-                })
-                .catch(() => [])
+        asked.map(({ month }) =>
+            month.events.catch(() => {
+                hasFailed = true;
+                return month.earlier?.events ?? [];
+            })
         )
     );
     const byId = new Map();
@@ -143,9 +172,14 @@ export async function loadGroupEvents(range, { withFeatured = false, isForced = 
     const inRange = new Set(byId.keys());
     const askedKeys = new Set(asked.map(({ key }) => key));
     const others = [...months].filter(
-        ([key, { source }]) => key.startsWith(start) && !askedKeys.has(key) && sources.includes(source)
+        // One from before an edit may have an event that was deleted.
+        ([key, { source, revision }]) =>
+            key.startsWith(start) &&
+            !askedKeys.has(key) &&
+            sources.includes(source) &&
+            revision === useGroupStore().groupEventRevision
     );
-    const otherAnswers = await Promise.all(others.map(([, { events }]) => answerSoFar(events)));
+    const otherAnswers = await Promise.all(others.map(([, month]) => answerSoFar(month)));
     otherAnswers.forEach((answer, index) =>
         add(
             others[index][1].source,
@@ -185,11 +219,21 @@ export function noteFollowing(event, isFollowing) {
 }
 
 function keepFollowing(event, isFollowing) {
-    for (const entry of months.values()) {
-        if (entry.source === 'following') {
+    // The group dialog keeps an answer of its own, which says whether you follow.
+    queryClient
+        .invalidateQueries({
+            queryKey: queryKeys.groupCalendarEvent({ groupId: event.ownerId, eventId: event.id })
+        })
+        .catch(() => {});
+    const span = eventSpan(event);
+    const ownMonths = span && monthsOf({ from: new Date(span.startMs), to: new Date(span.endMs) });
+    for (const entry of [...months.values()].flatMap((month) => [month, month.earlier])) {
+        if (entry?.source === 'following') {
             entry.events = entry.events.then((events) => {
                 const others = events.filter(({ id }) => id !== event.id);
-                return isFollowing ? [...others, event] : others;
+                // In another month it would stay after it was deleted, as only the months in view are asked for again.
+                const isIn = !ownMonths || ownMonths.includes(entry.name);
+                return isFollowing && isIn ? [...others, event] : others;
             });
             // A month that failed is told to whoever asked for it.
             entry.events.catch(() => {});

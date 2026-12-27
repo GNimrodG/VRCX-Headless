@@ -68,6 +68,9 @@ describe('reading set times from a description', () => {
     it('takes a zone named once for every line, and none when several are named', () => {
         expect(short(parseSetTimes('Set times (EST)\n18:00 One\n19:00 Two', NIGHT))[0][0]).toBe('2026-12-26T23:00');
         expect(names('EST or CET?\n18:00 One\n19:00 Two')).toEqual([]);
+        expect(names('EST-PST\n18:00 One\n19:00 Two')).toEqual([]);
+        // Languages, not Pacific Time.
+        expect(names('BR/PT, PT-BR, PT\n18:00 One\n19:00 Two')).toEqual([]);
         expect(names('23:30 One\n00:30 Two')).toEqual([]);
     });
 
@@ -79,6 +82,101 @@ describe('reading set times from a description', () => {
         const evening = span('2026-12-26T22:00Z', '2026-12-27T05:00Z');
         const sets = parseSetTimes(`23:00 ${zone} One\n23:30 ${zone} Two`, evening);
         expect(short(sets)[0]).toEqual([first, 'One', '']);
+    });
+
+    describe('an offset from UTC', () => {
+        const evening = span('2026-12-26T18:00Z', '2026-12-27T06:00Z');
+        const starts = (text) =>
+            short(parseSetTimes(text, evening)).map(([start, name]) => `${start.slice(11)} ${name}`);
+
+        it.each([
+            'UTC+2',
+            '(UTC +2)',
+            'GMT+02:00',
+            'UTC+0200',
+            'All times UTC + 2',
+            'EET (UTC+2)',
+            'UTC+2 / EET',
+            'All times UTC+2:',
+            '(UTC+2h)'
+        ])('is taken for every line when it is named once, as %s', (heading) => {
+            expect(starts(`${heading}\n22:00 One\n23:00 Two`)).toEqual(['20:00 One', '21:00 Two']);
+        });
+
+        it.each([
+            'UTC-5:',
+            'All times are UTC -5.',
+            'UTC-05:00:',
+            'GMT -5:00',
+            'UTC–5',
+            'Times in UTC - 5',
+            '(UTC−5h)'
+        ])('is not read as UTC behind it, as %s', (heading) => {
+            expect(starts(`${heading}\n20:00 One\n21:00 Two`)).toEqual(['01:00 One', '02:00 Two']);
+        });
+
+        it('is left out where the dash may be of a span, or of a sentence', () => {
+            expect(starts('20:00 One\n21:00 Two\nUTC - 5 DJs')).toEqual(['20:00 One', '21:00 Two']);
+            expect(starts('20:00 UTC One\n8:00 UTC-9:00 Two\n22:00 UTC Three')).toEqual(['20:00 One', '22:00 Three']);
+        });
+
+        it('is taken for the lines without one when others have it', () => {
+            expect(starts('22:00 UTC+2 One\n23:00 Two\n00:00 UTC+2 Three')).toEqual([
+                '20:00 One',
+                '21:00 Two',
+                '22:00 Three'
+            ]);
+            expect(starts('22:00 UTC+2 One\n23:00 Two\n00:00 UTC+3 Three')).toEqual(['20:00 One', '21:00 Three']);
+        });
+
+        it.each([
+            ['UTC +2', '20:00'],
+            ['UTC + 2', '20:00'],
+            ['utc+2', '20:00'],
+            ['UTC -2', '00:00'],
+            ['UTC−2', '00:00'],
+            ['UTC+5:30', '16:30'],
+            ['UTC+5.5', '16:30'],
+            ['UTC-1.50', '23:30']
+        ])('is read after a time, as %s', (zone, first) => {
+            const day = span('2026-12-26T12:00Z', '2026-12-27T06:00Z');
+            const sets = parseSetTimes(`22:00 ${zone} One\n22:30 ${zone} Two`, day);
+            expect(short(sets)[0]).toEqual([expect.stringContaining(`T${first}`), 'One', '']);
+        });
+
+        it('is not what a dash between two times or before a name is', () => {
+            expect(starts('20:00 UTC-21:00 UTC One\n21:00 UTC - 22:00 UTC Two')).toEqual(['20:00 One', '21:00 Two']);
+            expect(starts('8PM UTC-9PM UTC One\n09:00PM UTC-10:00PM UTC Two')).toEqual(['20:00 One', '21:00 Two']);
+            expect(starts('20:00 UTC - 2 Fixtures\n21:00 UTC - 3 Fixtures')).toEqual([
+                '20:00 2 Fixtures',
+                '21:00 3 Fixtures'
+            ]);
+        });
+
+        it('that does not exist is not UTC', () => {
+            expect(starts('20:00 UTC+99 One\n21:00 UTC+99 Two')).toEqual([]);
+            expect(starts('Times in UTC+99\n20:00 One\n21:00 Two')).toEqual([]);
+        });
+    });
+
+    it('takes a second name of a zone for no part of the DJ’s, and two zones for neither', () => {
+        expect(names('6PM EST (UTC-5) One\n7PM EST (EDT) - Two\n8:00 PM [EST] Three')).toEqual(['One', 'Two', 'Three']);
+        expect(names('6PM EST/PST One\n7PM EST/PST Two')).toEqual([]);
+        expect(short(parseSetTimes('4:30AM IST (UTC+5:30) One\n5:30AM IST (UTC+5:30) Two', NIGHT))[0]).toEqual([
+            '2026-12-26T23:00',
+            'One',
+            ''
+        ]);
+    });
+
+    it('reads small letters after a time, short spans and numbered lines', () => {
+        expect(names('6pm est - One\n7pm est - Two')).toEqual(['One', 'Two']);
+        const sets = parseSetTimes('1. 6-7PM EST One\n2. 7-8:30PM EST Two\n3) 11PM-12AM EST Three', NIGHT);
+        expect(sets.map(({ startMs, endMs, name }) => [name, (endMs - startMs) / 60_000])).toEqual([
+            ['One', 60],
+            ['Two', 90],
+            ['Three', 60]
+        ]);
     });
 
     it('leaves out a time in a zone it does not know, and does not take another for it', () => {
@@ -201,6 +299,299 @@ describe('reading set times from a description', () => {
         for (const heading of ['vinyl only', 'Back in the big room again', 'live on stage with a band', 'Day 3']) {
             expect(startsOfNext(heading), heading).toEqual(['28T19:00', '28T21:00']);
         }
+    });
+
+    it('takes a word or a year for no zone', () => {
+        expect(names('The Den, EST. 2021\n23:30 One\n00:30 Two')).toEqual([]);
+        expect(names('WET & WILD\n23:30 One\n00:30 Two')).toEqual([]);
+        expect(names('Est. 2021, all times CET\n23:30 One\n00:30 Two')).toEqual(['One', 'Two']);
+        const evening = span('2026-12-26T22:00Z', '2026-12-27T08:00Z');
+        const coasts = '5pm west coast / 8pm east coast - One\n6PM West Coast - Two';
+        expect(short(parseSetTimes(coasts, evening))).toEqual([
+            ['2026-12-27T01:00', 'One', ''],
+            ['2026-12-27T02:00', 'Two', '']
+        ]);
+    });
+
+    it('takes a date before a time, how long a set is and a weekly schedule for no set', () => {
+        expect(names('19.12 - 23:30 CET Techno Night\n20.12 - 23:30 CET Trance Night')).toEqual([]);
+        expect(names('19.12 23:30 CET Techno Night\n20.12 00:30 CET Trance Night')).toEqual([]);
+        expect(names('Times in CET\n23:30 One\n1h30 of techno\n02:00 Two')).toEqual(['One', 'Two']);
+        expect(names('6PM EST Fridays - Club night\n7PM EST every Saturday - Quiz')).toEqual([]);
+    });
+
+    it('reads a time without AM or PM by the ones around it, when others have it', () => {
+        const day = span('2026-12-26T23:00Z', '2026-12-27T23:00Z');
+        const text = '6:00 PM EST A\n7:00 EST B\n11:00 EST C\n12:00 AM EST D\n1:00 EST E';
+        expect(short(parseSetTimes(text, day)).map(([start]) => start.slice(8))).toEqual([
+            '26T23:00',
+            '27T00:00',
+            '27T04:00',
+            '27T05:00',
+            '27T06:00'
+        ]);
+    });
+
+    it('keeps the end that a line says while another stage goes on', () => {
+        const text = 'Main stage\n23:00-01:00 UTC A\nSecond stage\n23:00-02:00 UTC B\n00:00-03:00 UTC C';
+        expect(
+            parseSetTimes(text, NIGHT).map(({ name, startMs, endMs }) => [name, (endMs - startMs) / 60_000])
+        ).toEqual([
+            ['A & B', 180],
+            ['C', 180]
+        ]);
+    });
+
+    it('leaves out what stands between the time and the name', () => {
+        const text = [
+            '6-7PM EST / 3-4PM PST - One',
+            '7PM EST • 4PM PST • Two',
+            '8PM EST (CET 2AM) - Three',
+            '20:59hrs EST Four',
+            '9PM EST time - Five',
+            '10PM until 11PM EST → Six',
+            '11PM-11:30 EST, Seven'
+        ];
+        expect(names(text.join('\n'))).toEqual(['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven']);
+    });
+
+    it('leaves out the sets of another night', () => {
+        const friday = span('2026-12-26T01:00Z', '2026-12-26T06:00Z');
+        const both = 'Friday Dec 25\n8PM EST A\n10PM EST B\nSaturday Dec 26\n8PM EST C\nvinyl only\n9PM EST D';
+        expect(names(both, friday)).toEqual(['A', 'B']);
+        expect(names('Coming up:\nJan 2\n8PM EST House\nJan 9\n9PM EST Techno', friday)).toEqual([]);
+        // This may be the event's own name, and after midnight it is still that night.
+        expect(names('Night 2\n8PM EST A\n9PM EST B', friday)).toEqual(['A', 'B']);
+        expect(names('Friday\n10PM EST A\n12AM EST B\nSaturday\n12:30 AM EST C', friday)).toEqual(['A', 'B', 'C']);
+    });
+
+    it('shows a day of several events only where it is said which one this is', () => {
+        const friday = span('2026-12-26T01:00Z', '2026-12-26T06:00Z');
+        const text = 'Day 1\n8PM EST A\n10PM EST B\nDay 2\n8PM EST C\n10PM EST D';
+        const namesOf = (title) => parseSetTimes(text, friday, title).map(({ name }) => name);
+        expect(namesOf('Harbour Festival')).toEqual([]);
+        expect(namesOf('Harbour Festival - Day 1')).toEqual(['A', 'B']);
+        expect(namesOf('Harbour Festival - Day 2')).toEqual(['C', 'D']);
+    });
+
+    it('reads a heading with more than the day in it, and with lines below it', () => {
+        const friday = span('2026-12-26T01:00Z', '2026-12-26T06:00Z');
+        const weekend = span('2026-12-26T01:00Z', '2026-12-28T06:00Z');
+        const lists = [
+            ['Friday Set Times (EST)', '8PM A', 'Saturday Set Times (EST)', '8PM B'],
+            [
+                'Friday, December 25th, 2026 - Main Stage',
+                '8PM EST A',
+                'Saturday, December 26th, 2026 - Main Stage',
+                '8PM EST B'
+            ],
+            [
+                'FRIDAY',
+                'Neon',
+                'Host: Foxy',
+                'World: The Den',
+                '8PM EST A',
+                'SATURDAY',
+                'Space',
+                'Host: Wolfy',
+                'World: The Moon',
+                '8PM EST B'
+            ]
+        ];
+        for (const lines of lists) {
+            expect(short(parseSetTimes(lines.join('\n'), weekend))).toEqual([
+                ['2026-12-26T01:00', 'A', ''],
+                ['2026-12-27T01:00', 'B', '']
+            ]);
+            expect(names(lines.join('\n').replace('8PM', '9PM EST A0\n8PM'), friday)).not.toContain('B');
+        }
+    });
+
+    it.each([
+        ['Fri, Dec 25', 'Sat, Dec 26'],
+        ['Main Stage - Friday', 'Main Stage - Saturday'],
+        ['Main Stage (Friday)', 'Main Stage (Saturday)'],
+        ['Day One', 'Day Two'],
+        ['1st Night', '2nd Night'],
+        ['Lineup for Friday', 'Lineup for Saturday'],
+        ['Fri - Main Stage', 'Sat - Main Stage'],
+        ['Friday Night @ The Den', 'Saturday Night @ The Den'],
+        ['Friday (Dec 25) - Opening Night Party', 'Saturday (Dec 26) - Closing Night Party'],
+        ['25/26 December', '26/27 December'],
+        ['Dec 25-26', 'Dec 26-27'],
+        // Not read as a heading, but it does say that this is not the day before.
+        ['Opening', 'And then we meet again on Saturday in the big hall']
+    ])('keeps the days under %s and %s apart', (first, second) => {
+        const text = `${first}\n8PM EST A\n10PM EST B\n${second}\n8PM EST C\n10PM EST D`;
+        const weekend = span('2026-12-26T01:00Z', '2026-12-28T06:00Z');
+        expect(short(parseSetTimes(text, weekend)).map(([start, name]) => `${name} ${start.slice(8)}`)).toEqual([
+            'A 26T01:00',
+            'B 26T03:00',
+            'C 27T01:00',
+            'D 27T03:00'
+        ]);
+        const friday = span('2026-12-26T01:00Z', '2026-12-26T06:00Z');
+        expect(parseSetTimes(text, friday, 'Winter Fest - Day 1').map(({ name }) => name)).toEqual(['A', 'B']);
+    });
+
+    it.each([
+        'Dec 26/27',
+        'December 26-27',
+        '26/27 December',
+        '26-27 Dec 2026',
+        'Saturday 26/27 December',
+        'December 25-27'
+    ])('reads a night on two dates, as %s', (heading) => {
+        const club = span('2026-12-26T21:00Z', '2026-12-27T04:00Z');
+        expect(names(`${heading}\n22:00 CET A\n00:00 CET B`, club)).toEqual(['A', 'B']);
+    });
+
+    it('takes 7/4 for a date in an event on that day', () => {
+        const weekend = span('2026-07-04T00:00Z', '2026-07-06T04:00Z');
+        const found = parseSetTimes('7/3\n8PM EST A\n7/4\n8PM EST B', weekend);
+        expect(short(found).map(([start]) => start)).toEqual(['2026-07-04T00:00', '2026-07-05T00:00']);
+    });
+
+    it('takes the day in the other zone where it is one of the event only there', () => {
+        const evening = span('2026-12-26T23:00Z', '2026-12-27T04:00Z');
+        const text = 'Sunday, 27 December\n6PM EST / 00:00 CET - A\n7PM EST / 01:00 CET - B';
+        expect(names(text, evening)).toEqual(['A', 'B']);
+        const night = span('2026-12-27T01:00Z', '2026-12-27T06:00Z');
+        expect(names('Sunday 27 Dec (GMT)\n8PM EST / 1AM GMT - A\n9PM EST / 2AM GMT - B', night)).toEqual(['A', 'B']);
+        const friday = span('2026-12-26T01:00Z', '2026-12-26T04:00Z');
+        const two = 'Friday\n8PM EST / 01:00 UTC A\n9PM EST / 02:00 UTC B\nSaturday\n8PM EST / 01:00 UTC C';
+        expect(names(two, friday)).toEqual(['A', 'B']);
+    });
+
+    it.each([
+        ['another event', 'Jan 2: Techno\nJan 9: House\n\nTonight'],
+        ['another event above the line-up', 'Jan 9: House\nLine-up'],
+        ['a beat', 'Main Room\n4/4'],
+        ['a word like a day', 'Sunny\nMonkey']
+    ])('is not misled by %s', (_what, heading) => {
+        const friday = span('2026-12-26T01:00Z', '2026-12-26T06:00Z');
+        expect(names(`${heading}\n8PM EST A\n9PM EST B`, friday)).toEqual(['A', 'B']);
+    });
+
+    it.each([
+        '20:00 UTC - 02:00 UTC',
+        '8PM GMT - 2AM GMT',
+        '8PM GMT-2AM GMT',
+        '20:00 UTC - 02:00',
+        '20:00 UTC - 5 hours of music',
+        '8PM GMT - 18+ only',
+        '20:00 GMT - 100 slots',
+        'in UTC - 24h format',
+        '8PM UTC - 26/12'
+    ])('takes UTC from when the doors open, as %s', (doors) => {
+        expect(names(`Doors ${doors}\n23:30 One\n00:30 Two`)).toEqual(['One', 'Two']);
+    });
+
+    it('reads an offset like an end time where it stands behind each time', () => {
+        const night = span('2026-12-27T03:00Z', '2026-12-27T09:00Z');
+        const text = ['23:00', '01:00', '02:00', '03:00'].map((time, i) => `${time} UTC-5:00 Set ${i}`).join('\n');
+        expect(names(text, night)).toEqual(['Set 0', 'Set 1', 'Set 2', 'Set 3']);
+    });
+
+    describe('under the headings of a long event', () => {
+        it('counts each day, but not a morning after the last night', () => {
+            const text = ['Day 1', '8PM EST A', 'Day 2', '8PM EST B', 'Day 3', '2PM EST C', '4PM EST D'].join('\n');
+            const found = parseSetTimes(text, span('2026-12-26T01:00Z', '2026-12-27T23:00Z'));
+            expect(short(found).map(([start]) => start.slice(8))).toEqual([
+                '26T01:00',
+                '27T01:00',
+                '27T19:00',
+                '27T21:00'
+            ]);
+            const lastDay = 'Day 1\n8PM EST A\nLast day\n8PM EST B';
+            const both = parseSetTimes(lastDay, span('2026-12-26T01:00Z', '2026-12-27T06:00Z'));
+            expect(short(both).map(([start]) => start.slice(8))).toEqual(['26T01:00', '27T01:00']);
+        });
+
+        // Saturday evening to Monday night.
+        const WEEKEND = span('2026-12-26T18:00Z', '2026-12-28T23:00Z');
+        const days = (rows, when = WEEKEND) =>
+            Object.fromEntries(parseSetTimes(rows.join('\n'), when).map(({ startMs, name }) => [name, iso(startMs)]));
+        const iso = (ms) => new Date(ms).toISOString().slice(8, 16);
+        const early = ['18:00 UTC A', '19:00 UTC B'];
+
+        it.each(['Day 2', 'Sunday', 'SUN', 'Sun 27', 'Sunday, 27 December 2026', '27.12.', '12/27', '2026-12-27'])(
+            'puts later times under %s on that day',
+            (heading) => {
+                expect(days([...early, heading, '20:00 UTC C', '21:00 UTC D'])).toEqual({
+                    A: '26T18:00',
+                    B: '26T19:00',
+                    C: '27T20:00',
+                    D: '27T21:00'
+                });
+            }
+        );
+
+        it('takes the day where the first of two times is', () => {
+            const text = ['Saturday', '8PM EST / 01:00 UTC A', 'Sunday', '8PM EST / 01:00 UTC B'];
+            expect(days(text)).toEqual({ A: '27T01:00', B: '28T01:00' });
+        });
+
+        it('goes to the day that is named, not just the next', () => {
+            expect(days([...early, 'Day 3', '20:00 UTC C'])).toMatchObject({ C: '28T20:00' });
+            expect(days(['Monday', '20:00 UTC C', '21:00 UTC D'])).toEqual({ C: '28T20:00', D: '28T21:00' });
+            expect(days([...early, 'Next day', '20:00 UTC C'])).toMatchObject({ C: '27T20:00' });
+        });
+
+        it('takes a sentence about a day, or two days, for no heading', () => {
+            for (const row of [
+                'Our Sunday event is on too',
+                'Saturday & Sunday',
+                '24/7 open',
+                'Sat with us',
+                'Sunday: afterparty in the lounge'
+            ]) {
+                expect(days([row, ...early])).toEqual({ A: '26T18:00', B: '26T19:00' });
+            }
+        });
+
+        it('keeps stages inside their day', () => {
+            const day = (names) =>
+                ['Main', `20:00 UTC ${names[0]}`, `22:00 UTC ${names[1]}`].concat([
+                    'Second',
+                    `19:00 UTC ${names[2]}`,
+                    `21:00 UTC ${names[3]}`
+                ]);
+            expect(days(['Day 1', ...day('ABCD'), 'Day 2', ...day('EFGH')])).toEqual({
+                A: '26T20:00',
+                B: '26T22:00',
+                C: '26T19:00',
+                D: '26T21:00',
+                E: '27T20:00',
+                F: '27T22:00',
+                G: '27T19:00',
+                H: '27T21:00'
+            });
+        });
+
+        it('keeps days inside their stage', () => {
+            const stage = (names) => ['Saturday', `20:00 UTC ${names[0]}`, 'Sunday', `20:00 UTC ${names[1]}`];
+            expect(days(['Main stage', ...stage('AB'), 'Second stage', ...stage('CD')])).toEqual({
+                'A & C': '26T20:00',
+                'B & D': '27T20:00'
+            });
+        });
+
+        it('leaves out a time that is not in the event on that day', () => {
+            const text = [...early, 'Monday', '22:00 UTC C', '23:30 UTC D'];
+            expect(days(text)).toEqual({ A: '26T18:00', B: '26T19:00', C: '28T22:00' });
+        });
+
+        it('starts with a set just before the event', () => {
+            expect(days(['17:30 UTC A', '19:00 UTC B'])).toEqual({ A: '26T17:30', B: '26T19:00' });
+        });
+
+        it('goes on after midnight below a remark, in an event that starts at midnight', () => {
+            const when = span('2026-12-26T00:00Z', '2026-12-28T00:00Z');
+            expect(
+                days(['20:00 UTC A', '22:00 UTC B', 'vinyl only', '01:00 UTC C', '03:00 UTC D'], when)
+            ).toMatchObject({ B: '26T22:00', C: '27T01:00', D: '27T03:00' });
+        });
     });
 
     describe('on the night daylight saving changes', () => {

@@ -5,11 +5,16 @@ const mocks = vi.hoisted(() => ({
     getFollowingGroupCalendars: vi.fn(),
     getFeaturedGroupCalendars: vi.fn(),
     followGroupEvent: vi.fn(),
+    invalidateQueries: vi.fn(async () => {}),
     groupStore: { groupEventRevision: 0, applyGroupEvent: (event) => ({ ...event, isApplied: true }) },
     userStore: { currentUser: { id: 'usr_1' } }
 }));
 
 vi.mock('../../../api', () => ({ groupRequest: mocks }));
+vi.mock('../../../queries', () => ({
+    queryClient: { invalidateQueries: mocks.invalidateQueries },
+    queryKeys: { groupCalendarEvent: ({ groupId, eventId }) => [groupId, eventId] }
+}));
 vi.mock('../../../stores', () => ({
     useGroupStore: () => mocks.groupStore,
     useUserStore: () => mocks.userStore
@@ -149,6 +154,46 @@ describe('loading the events', () => {
         });
     });
 
+    it('still shows what it had when the request after an edit fails', async () => {
+        await loadGroupEvents(MID_MONTH);
+        mocks.groupStore.groupEventRevision++;
+        mocks.getGroupCalendars.mockRejectedValueOnce(new Error('offline'));
+        const answer = await loadGroupEvents(MID_MONTH);
+        expect(new Set(idsOf(answer))).toEqual(new Set(['a', 'b']));
+        expect(answer.hasFailed).toBe(true);
+        mocks.getGroupCalendars.mockResolvedValueOnce(page('c'));
+        expect(idsOf(await loadGroupEvents(MID_MONTH))).toEqual(['c', 'b']);
+    });
+
+    it('still finds the events of a month that is being asked for again', async () => {
+        await loadGroupEvents(MID_MONTH);
+        mocks.getGroupCalendars.mockReturnValueOnce(new Promise(() => {}));
+        void loadGroupEvents(MID_MONTH, { isForced: true });
+        mocks.getGroupCalendars.mockResolvedValueOnce(page('next'));
+        const february = { from: new Date(2027, 1, 10), to: new Date(2027, 1, 12) };
+        expect(idsOf(await loadGroupEvents(february))).toContain('a');
+    });
+
+    it('does not bring a deleted event back while its month is asked for again', async () => {
+        await loadGroupEvents(MID_MONTH);
+        mocks.groupStore.groupEventRevision++;
+        mocks.getGroupCalendars.mockReturnValueOnce(new Promise(() => {}));
+        void loadGroupEvents(MID_MONTH);
+        mocks.getGroupCalendars.mockResolvedValueOnce(page('next'));
+        const february = { from: new Date(2027, 1, 10), to: new Date(2027, 1, 12) };
+        expect(idsOf(await loadGroupEvents(february))).not.toContain('a');
+    });
+
+    it('still shows what it had when two refreshes at once fail', async () => {
+        await loadGroupEvents(MID_MONTH);
+        mocks.getGroupCalendars.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));
+        const answers = await Promise.all([1, 2].map(() => loadGroupEvents(MID_MONTH, { isForced: true })));
+        for (const answer of answers) {
+            expect(new Set(idsOf(answer))).toEqual(new Set(['a', 'b']));
+            expect(answer.hasFailed).toBe(true);
+        }
+    });
+
     it('shares a request that is still going on', async () => {
         await Promise.all([loadGroupEvents(MID_MONTH), loadGroupEvents(MID_MONTH)]);
         expect(mocks.getGroupCalendars).toHaveBeenCalledTimes(1);
@@ -208,6 +253,44 @@ describe('following an event', () => {
         expect((await loadGroupEvents(MID_MONTH)).followedIds).toEqual(new Set(['a', 'b']));
         expect(mocks.followGroupEvent).not.toHaveBeenCalled();
         expect(mocks.getFollowingGroupCalendars).toHaveBeenCalledTimes(1);
+    });
+
+    it('is remembered when a refresh that was going on fails', async () => {
+        const { events } = await loadGroupEvents(MID_MONTH);
+        let fail;
+        mocks.getFollowingGroupCalendars.mockReturnValueOnce(
+            new Promise((_, reject) => {
+                fail = reject;
+            })
+        );
+        const refresh = loadGroupEvents(MID_MONTH, { isForced: true });
+        await setFollowing(events[0], true);
+        fail(new Error('offline'));
+        expect(await refresh).toMatchObject({ hasFailed: true, followedIds: new Set(['a', 'b']) });
+    });
+
+    it('leaves nothing behind in other months, so a refresh drops an event that was deleted', async () => {
+        const event = {
+            id: 'a',
+            ownerId: 'grp_1',
+            startsAt: '2026-12-13T18:00:00Z',
+            endsAt: '2026-12-13T20:00:00Z'
+        };
+        mocks.getGroupCalendars.mockImplementation(async ({ date }) =>
+            date.startsWith('2026-12') ? { results: [event], hasNext: false } : page()
+        );
+        mocks.getFollowingGroupCalendars.mockImplementation(async () => page());
+        await loadGroupEvents({ from: new Date(2027, 1, 10), to: new Date(2027, 1, 12) });
+        await loadGroupEvents(MID_MONTH);
+        await setFollowing(event, true);
+        expect((await loadGroupEvents(MID_MONTH)).followedIds).toEqual(new Set(['a']));
+        mocks.getGroupCalendars.mockImplementation(async () => page());
+        expect(idsOf(await loadGroupEvents(MID_MONTH, { isForced: true }))).toEqual([]);
+    });
+
+    it('makes the group dialog ask again', async () => {
+        await setFollowing({ id: 'a', ownerId: 'grp_1' }, true);
+        expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['grp_1', 'a'] });
     });
 
     it('changes nothing when VRChat refuses', async () => {

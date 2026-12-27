@@ -117,19 +117,44 @@ export function blockPosition({ startMs, endMs }, { from, to }, ppm) {
 }
 
 /**
+ * There is one row for the sets, and those of two stages may overlap: then the one that started last is shown, and the
+ * other goes on after it.
+ *
+ * @template {{ startMs: number; endMs: number }} T
+ * @param {T[]} sets In order of time
+ * @returns {{ set: T; startMs: number; endMs: number }[]}
+ */
+function piecesOf(sets) {
+    const times = [...new Set(sets.flatMap(({ startMs, endMs }) => [startMs, endMs]))].sort((a, b) => a - b);
+    const pieces = [];
+    for (const [index, startMs] of times.slice(0, -1).entries()) {
+        const set = sets.findLast((other) => other.startMs <= startMs && other.endMs > startMs);
+        const endMs = times[index + 1];
+        const previous = pieces.at(-1);
+        if (set && previous?.set === set) {
+            previous.endMs = endMs;
+        } else if (set) {
+            pieces.push({ set, startMs, endMs });
+        }
+    }
+    return pieces;
+}
+
+/**
  * The sets of an event under its block, cut off where the block is.
  *
  * @template {{ startMs: number; endMs: number }} T
- * @param {T[]} sets
+ * @param {T[]} sets In order of time
  * @param {{ left: number; realWidth: number }} block
  * @param {{ from: Date }} range
  * @param {number} ppm
- * @returns {{ set: T; left: number; width: number }[]} In pixels from the left of the block
+ * @returns {{ set: T; startMs: number; endMs: number; left: number; width: number }[]} In pixels from the left of the
+ *   block
  */
 export function setPositions(sets, block, { from }, ppm) {
     const x = (ms) => Math.min(block.realWidth, Math.max(0, ((ms - from.getTime()) / MINUTE) * ppm - block.left));
-    return sets
-        .map((set) => ({ set, left: x(set.startMs), width: x(set.endMs) - x(set.startMs) }))
+    return piecesOf(sets)
+        .map((piece) => ({ ...piece, left: x(piece.startMs), width: x(piece.endMs) - x(piece.startMs) }))
         .filter(({ width }) => width > 0);
 }
 

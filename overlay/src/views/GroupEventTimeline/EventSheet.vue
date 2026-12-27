@@ -78,7 +78,7 @@
     import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 
     import { copyToClipboard, formatDateFilter } from '../../shared/utils';
-    import { parseSetTimes } from './setTimes';
+    import { setsOf } from './setTimes';
     import { eventSpan } from './timelineLayout';
 
     import GroupCalendarEventDetails from '../Tools/components/GroupCalendarEventDetails.vue';
@@ -100,17 +100,20 @@
         isPictureBroken.value = false;
     });
 
+    /** As on the timeline: an event without a readable end is over when it starts. */
+    const span = computed(() => props.event && eventSpan(props.event));
     const when = computed(() => {
+        if (!span.value) {
+            return '';
+        }
         const format = new Intl.DateTimeFormat(locale.value, { dateStyle: 'full' });
-        const [startDay, endDay] = [props.event.startsAt, props.event.endsAt].map((at) => format.format(new Date(at)));
-        const [start, end] = [props.event.startsAt, props.event.endsAt].map((at) => formatDateFilter(at, 'time'));
+        const { startMs, endMs } = span.value;
+        const [startDay, endDay] = [startMs, endMs].map((ms) => format.format(ms));
+        const [start, end] = [startMs, endMs].map((ms) => formatDateFilter(ms, 'time'));
         return startDay === endDay ? `${startDay}, ${start} – ${end}` : `${startDay}, ${start} – ${endDay}, ${end}`;
     });
 
-    const sets = computed(() => {
-        const span = eventSpan(props.event);
-        return span ? parseSetTimes(props.event.description, span) : [];
-    });
+    const sets = computed(() => (span.value ? setsOf(props.event, span.value) : []));
     const isOn = ({ startMs, endMs }) => startMs <= props.nowMs && props.nowMs < endMs;
 
     function copyLink() {

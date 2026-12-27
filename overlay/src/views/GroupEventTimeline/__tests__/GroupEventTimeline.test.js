@@ -18,6 +18,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../api', () => ({ groupRequest: {} }));
+vi.mock('../../../queries', () => ({
+    queryClient: { invalidateQueries: async () => {} },
+    queryKeys: { groupCalendarEvent: () => [] }
+}));
 vi.mock('../../../services/request', () => ({ processBulk: vi.fn() }));
 vi.mock('../groupEvents', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -314,6 +318,60 @@ describe('the event timeline page', () => {
         expect(sheet()).toBeNull();
         await block.trigger('click');
         expect(sheet()).not.toBeNull();
+    });
+
+    it('opens an event with the keyboard after a drag that ended outside the timeline', async () => {
+        const wrapper = await open();
+        const block = wrapper.find('[data-event-id="live"]');
+        block.element.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, clientX: 100 })
+        );
+        window.dispatchEvent(new PointerEvent('pointermove', { clientX: 40 }));
+        window.dispatchEvent(new PointerEvent('pointerup'));
+        vi.advanceTimersByTime(1);
+        await block.trigger('click');
+        expect(sheet()).not.toBeNull();
+    });
+
+    it('does not say that days are empty before it has asked for them', async () => {
+        const wrapper = await open();
+        const scroller = wrapper.find('.event-timeline');
+        scroller.element.scrollLeft += 60 * 24 * 60 * 2.4;
+        await scroller.trigger('scroll');
+        await flushPromises();
+        expect(wrapper.text()).not.toContain('Your groups have no events');
+        expect(wrapper.find('output').exists()).toBe(true);
+        vi.advanceTimersByTime(300);
+        await flushPromises();
+        expect(wrapper.text()).toContain('Your groups have no events');
+    });
+
+    it('tries a picture that failed again with a refresh', async () => {
+        const long = event('live', 'Harbour Night', 26, 19, { imageUrl: 'https://example.com/a.png' });
+        mocks.loadGroupEvents.mockResolvedValue(answer({ events: [long] }));
+        const wrapper = await open();
+        await wrapper.find('[data-event-block] img').trigger('error');
+        expect(wrapper.find('[data-event-block] img').exists()).toBe(false);
+        await button(wrapper, 'Refresh').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('[data-event-block] img').exists()).toBe(true);
+    });
+
+    it('opens an event that has no end', async () => {
+        const endless = event('live', 'Harbour Night', 26, 19, { endsAt: null });
+        mocks.loadGroupEvents.mockResolvedValue(answer({ events: [endless] }));
+        const wrapper = await open();
+        await wrapper.find('[data-event-id="live"]').trigger('click');
+        expect(sheet().textContent).toContain('19:00');
+    });
+
+    it('shows the open event as it is after an edit', async () => {
+        const wrapper = await open();
+        await wrapper.find('[data-event-id="live"]').trigger('click');
+        mocks.loadGroupEvents.mockResolvedValue(answer({ events: [{ ...EVENTS[0], title: 'Harbour Day' }] }));
+        mocks.revision.value++;
+        await flushPromises();
+        expect(sheet().textContent).toContain('Harbour Day');
     });
 
     it('says when events are missing, keeps what there is, and tries again', async () => {

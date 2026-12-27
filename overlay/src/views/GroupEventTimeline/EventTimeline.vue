@@ -75,7 +75,7 @@
                                     loading="lazy"
                                     draggable="false"
                                     class="h-full w-18 shrink-0 object-cover"
-                                    @error="brokenPictures.add(item.event.id)" />
+                                    @error="brokenPictures.add(pictureUrlOf(item.event))" />
                                 <span class="flex min-w-0 flex-col px-2">
                                     <span class="flex items-center gap-1 text-sm font-semibold">
                                         <Star
@@ -96,10 +96,10 @@
                             <!-- Who plays when, under the hours of the ruler. -->
                             <span v-if="sets.length" class="absolute inset-x-0 bottom-0 h-5 border-t bg-muted/50">
                                 <span
-                                    v-for="{ set, left: setLeft, width: setWidth } in sets"
-                                    :key="set.startMs"
+                                    v-for="{ set, startMs, endMs, left: setLeft, width: setWidth } in sets"
+                                    :key="startMs"
                                     data-set
-                                    :data-now="isLive(set) || undefined"
+                                    :data-now="isLive({ startMs, endMs }) || undefined"
                                     :title="titleOf(set)"
                                     class="absolute inset-y-0 overflow-clip border-r text-[11px] leading-5 text-muted-foreground data-now:bg-accent data-now:font-semibold data-now:text-foreground"
                                     :style="{ left: `${setLeft}px`, width: `${setWidth}px` }">
@@ -163,6 +163,7 @@
 
     const { t, locale } = useI18n();
     const scroller = useTemplateRef('scroller');
+    /** Their addresses; asked for again with the events. */
     const brokenPictures = reactive(new Set());
 
     const x = (ms) => ((ms - props.range.from.getTime()) / MINUTE) * props.zoom.ppm;
@@ -244,9 +245,10 @@
             .join(', ');
     }
 
+    const pictureUrlOf = (event) => event.imageUrl || event.ownerIconUrl;
     function pictureOf(event) {
-        const url = event.imageUrl || event.ownerIconUrl;
-        return url && !brokenPictures.has(event.id) ? convertFileUrlToImageUrl(url, 256) : '';
+        const url = pictureUrlOf(event);
+        return url && !brokenPictures.has(url) ? convertFileUrlToImageUrl(url, 256) : '';
     }
 
     /** Unset while the page was hidden again before it had scrolled, as when signing in redirects. */
@@ -367,6 +369,10 @@
         window.removeEventListener('pointermove', moveDrag);
         window.removeEventListener('pointerup', stopDrag);
         window.removeEventListener('pointercancel', stopDrag);
+        // Let go of outside the timeline there is no click to stop, and the next one may be the keyboard's.
+        setTimeout(() => {
+            wasDragged = false;
+        });
     }
     /** Letting go of a drag over an event must not open it. */
     function endDragClick(event) {
@@ -377,5 +383,5 @@
     }
     onBeforeUnmount(stopDrag);
 
-    defineExpose({ page, scrollToNearest, scrollToTime });
+    defineExpose({ page, retryPictures: () => brokenPictures.clear(), scrollToNearest, scrollToTime });
 </script>

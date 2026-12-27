@@ -169,6 +169,28 @@ describe('the lanes', () => {
 });
 
 describe('the sets under an event', () => {
+    it('do not cover each other where two stages overlap', () => {
+        const range = { from: new Date(2026, 11, 26), to: new Date(2026, 11, 27) };
+        const at = (h) => new Date(2026, 11, 26, h).getTime();
+        const sets = [
+            { startMs: at(1), endMs: at(3) },
+            { startMs: at(2), endMs: at(4) }
+        ];
+        const block = blockPosition({ startMs: at(1), endMs: at(4) }, range, 2);
+        expect(setPositions(sets, block, range, 2)).toMatchObject([
+            { set: sets[0], left: 0, width: 120 },
+            { set: sets[1], left: 120, width: 240 }
+        ]);
+        // The longer one goes on after the shorter one.
+        const host = { startMs: at(1), endMs: at(4) };
+        const guest = { startMs: at(2), endMs: at(3) };
+        expect(setPositions([host, guest], block, range, 2)).toMatchObject([
+            { set: host, left: 0, width: 120, endMs: at(2) },
+            { set: guest, left: 120, width: 120 },
+            { set: host, left: 240, width: 120, startMs: at(3) }
+        ]);
+    });
+
     it('are at their hours, cut off where the block is', () => {
         const range = { from: new Date(2026, 11, 26), to: new Date(2026, 11, 27) };
         const hour = (h) => new Date(2026, 11, 26, h).getTime();
@@ -178,7 +200,7 @@ describe('the sets under an event', () => {
             { startMs: hour(1), endMs: hour(3) }
         ];
         const block = blockPosition({ startMs: hour(-3), endMs: hour(3) }, range, 2);
-        expect(setPositions(sets, block, range, 2)).toEqual([
+        expect(setPositions(sets, block, range, 2)).toMatchObject([
             { set: sets[1], left: 0, width: 120 },
             { set: sets[2], left: 120, width: 240 }
         ]);

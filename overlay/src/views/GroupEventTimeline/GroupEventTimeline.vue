@@ -108,7 +108,7 @@
             <div
                 v-if="!shownItems.some(isNear)"
                 class="pointer-events-none absolute inset-x-0 top-12 bottom-0 flex flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
-                <output v-if="isLoading" :aria-label="t('view.group_event_timeline.loading')">
+                <output v-if="isLoading || isWaiting" :aria-label="t('view.group_event_timeline.loading')">
                     <Spinner class="size-6" />
                 </output>
                 <template v-else-if="items.some(isNear)">
@@ -155,7 +155,7 @@
     import { createOptimisticSetting } from '../../shared/utils/optimisticSetting';
     import { useGroupStore } from '../../stores';
     import { followedElsewhere, loadGroupEvents, monthsOf, setFollowing } from './groupEvents';
-    import { parseSetTimes } from './setTimes';
+    import { setsOf } from './setTimes';
     import { eventSpan, isInRange, midnightAfter, rangeAround, ZOOM_LEVELS } from './timelineLayout';
 
     import EventSheet from './EventSheet.vue';
@@ -188,6 +188,8 @@
     /** @type {import('vue').ShallowRef<Set<string>>} */
     const followedIds = shallowRef(new Set());
     const isLoading = ref(false);
+    /** Scrolled to a month that is asked for in a moment. */
+    const isWaiting = ref(false);
     const hasFailed = ref(false);
     const selectedEvent = shallowRef(null);
     const isSaving = ref(false);
@@ -215,16 +217,6 @@
         return te(key) || te(key, 'en') ? t(key) : name;
     }
 
-    /** One description that cannot be read must not take the page with it. */
-    function setsOf(item) {
-        try {
-            return parseSetTimes(item.event.description, item);
-        } catch (err) {
-            console.error('Event timeline: could not read the set times of', item.event.id, err);
-            return [];
-        }
-    }
-
     const items = computed(() =>
         events.value
             .map((event) => ({ event, ...eventSpan(event) }))
@@ -233,7 +225,7 @@
                 ...item,
                 groupName: groupNameOf(item.event),
                 isFollowing: followedIds.value.has(item.event.id),
-                sets: setsOf(item)
+                sets: setsOf(item.event, item)
             }))
     );
     /** Each one seen so far, so the choice does not change while scrolling. */
@@ -277,12 +269,19 @@
     async function load({ isForced = false } = {}) {
         const request = ++latest;
         isLoading.value = true;
+        isWaiting.value = false;
+        if (isForced) {
+            timeline.value?.retryPictures();
+        }
         try {
             const answer = await loadGroupEvents(view.value.drawn, { withFeatured: withFeatured.value, isForced });
             if (request === latest) {
                 events.value = answer.events;
                 followedIds.value = answer.followedIds;
                 hasFailed.value = answer.hasFailed;
+                // The open one may have been edited.
+                const selectedId = selectedEvent.value?.id;
+                selectedEvent.value = answer.events.find(({ id }) => id === selectedId) ?? selectedEvent.value;
             } else if (!isLoading.value) {
                 // Scrolled past before it was there; the newest answer came without it.
                 void load();
@@ -336,6 +335,7 @@
     let loading = null;
     watch(months, () => {
         clearTimeout(loading);
+        isWaiting.value = true;
         loading = setTimeout(load, LOAD_AFTER_MS);
     });
     watch([groupEventRevision, followedElsewhere], () => load());
