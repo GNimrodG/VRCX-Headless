@@ -551,23 +551,49 @@ describe('the event timeline as a dashboard widget', () => {
         expect(mocks.getBool).not.toHaveBeenCalled();
     });
 
-    it('keeps a choice in its panel and goes by it', async () => {
+    it('has a menu of options, each kept in its panel and gone by', async () => {
+        const featured = event('featured', 'Open Showcase', 26, 21, { ownerId: 'grp_3', ownerName: 'Showcase' });
+        mocks.loadGroupEvents.mockImplementation(async (_, { withFeatured }) =>
+            answer({ events: withFeatured ? [...EVENTS, featured] : EVENTS })
+        );
+        const options = () => [...document.querySelectorAll('[role^="menuitem"]')];
+        const option = (name) => options().find((item) => item.textContent.trim() === name);
+        const chosen = () =>
+            options()
+                .filter((item) => item.getAttribute('aria-checked') === 'true')
+                .map((item) => item.textContent.trim());
+        const pick = async (name) => {
+            option(name).click();
+            await flushPromises();
+        };
+
         const wrapper = await open(Dashboard);
-        header(wrapper).vm.$emit('choose', { zoom: '6h' });
+        await button(wrapper, 'Widget options').trigger('keydown', { key: 'Enter' });
         await flushPromises();
+        expect(chosen()).toEqual(['1h']);
+
+        await pick('6h');
         expect(config.value).toEqual({ zoom: '6h', onlyFollowed: false, withFeatured: false });
         expect(header(wrapper).props('zoom')).toBe('6h');
-        // Only what changes the events asks for them.
-        expect(mocks.loadGroupEvents.mock.calls.every(([, options]) => !options.withFeatured)).toBe(true);
+        expect(lastOptions()).toMatchObject({ withFeatured: false });
 
-        header(wrapper).vm.$emit('choose', { withFeatured: true });
-        await flushPromises();
+        await pick('Featured Events');
+        expect(config.value).toEqual({ zoom: '6h', onlyFollowed: false, withFeatured: true });
         expect(lastOptions()).toMatchObject({ withFeatured: true });
+        expect(titles(wrapper)).toContain('featured');
+        // The page's own setting is not touched.
         expect(mocks.setBool).not.toHaveBeenCalled();
 
-        header(wrapper).vm.$emit('choose', { onlyFollowed: true });
-        await flushPromises();
+        await pick('Only events I follow');
+        expect(config.value).toEqual({ zoom: '6h', onlyFollowed: true, withFeatured: true });
         expect(titles(wrapper)).toEqual(['next']);
+        // It stays open for the next choice, and says what is chosen.
+        expect(chosen()).toEqual(['6h', 'Only events I follow', 'Featured Events']);
+
+        await pick('Only events I follow');
+        await pick('Featured Events');
+        expect(config.value).toEqual({ zoom: '6h', onlyFollowed: false, withFeatured: false });
+        expect(titles(wrapper)).not.toContain('featured');
     });
 
     it('can show every event again when none is followed', async () => {
