@@ -37,7 +37,7 @@ To do it every day at 05:00, add this to the crontab (`crontab -e`) of a user wh
 
 ## Update the server from the app
 
-Set up one of these and the notice gets an **Update server** button. If both are set, the container updates itself.
+Set up one of these and the notice gets an **Update server** button, in the status bar's Headless entry and in the desktop app under **Settings > System > Updates**. Started from Settings, the app then looks for its own update too. Keep that page open meanwhile. If both are set, the container updates itself.
 
 ### Let the container update itself
 
@@ -69,6 +69,8 @@ With [Portainer](https://docs.portainer.io/user/docker/stacks/webhooks) (stack w
 **Treat the URL as a password.** The app is only told that there is one, and the server never logs it. A press is refused when there is no update, and for 5 minutes after the last one. If the version has not changed after 5 minutes, the app says so: look in Portainer.
 
 If Portainer's certificate is self-signed, set `NODE_EXTRA_CA_CERTS` to its CA certificate, or use its address on a shared Docker network, such as `http://portainer:9000/api/stacks/webhooks/<id>`. If the container uses `HTTPS_PROXY`, add Portainer's host to `NO_PROXY`.
+
+If you can't do either, `VRCX_UPDATE_WEBHOOK_INSECURE_TLS: '1'` accepts any certificate, also an expired one or one for another name. It applies to the webhook only. Use it only on a network you trust: someone between the two could read the URL and its token.
 
 #### Other services
 
