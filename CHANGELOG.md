@@ -2,6 +2,18 @@
 
 Fork-only changes, newest first. Upstream VRCX changes are not listed here.
 
+## v20261114.32.0 (2026-12-27)
+
+The server container must be redeployed for this release.
+
+### Requires a server redeploy
+
+- Update the server from Settings, and allow an unverified webhook certificate ([#138](https://github.com/matty/VRCX-Headless/pull/138)) by [@matty](https://github.com/matty)
+
+### Client-only changes
+
+- Redesign the desktop start-up splash ([#136](https://github.com/matty/VRCX-Headless/pull/136)) by [@matty](https://github.com/matty)
+
 ## v20261114.31.0 (2026-12-27)
 
 The server container must be redeployed for this release.
