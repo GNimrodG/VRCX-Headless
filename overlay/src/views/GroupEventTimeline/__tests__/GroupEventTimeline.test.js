@@ -56,6 +56,7 @@ vi.mock('../../Tools/components/GroupCalendarEventDetails.vue', () => ({
 
 const { monthsOf, noteFollowing } = await import('../groupEvents');
 const { default: GroupEventTimeline } = await import('../GroupEventTimeline.vue');
+const { default: TimelineWidgetHeader } = await import('../TimelineWidgetHeader.vue');
 
 const NOW = new Date(2026, 11, 26, 20);
 const event = (id, title, day, hour, over = {}) => ({
@@ -78,13 +79,16 @@ const answer = (over = {}) => ({ events: EVENTS, followedIds: new Set(['next']),
 
 const isShown = ref(true);
 const mounted = [];
-async function open() {
+/** @param {import('vue').Component} [page] */
+async function open(page) {
     isShown.value = true;
     const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, messages: { en: { ...en, ...fork } } });
     // Fork strings are laid over upstream's; `view` is in both.
     i18n.global.mergeLocaleMessage('en', en);
     i18n.global.mergeLocaleMessage('en', fork);
-    const Host = defineComponent(() => () => h(KeepAlive, () => (isShown.value ? h(GroupEventTimeline) : null)));
+    const Host = defineComponent(
+        () => () => h(KeepAlive, () => (isShown.value ? h(page ?? GroupEventTimeline) : null))
+    );
     const wrapper = mount(Host, { attachTo: document.body, global: { plugins: [i18n] } });
     mounted.push(wrapper);
     await flushPromises();
@@ -477,5 +481,116 @@ describe('the event timeline page', () => {
         isShown.value = false;
         await flushPromises();
         expect(vi.getTimerCount()).toBe(0);
+    });
+});
+
+describe('the event timeline as a dashboard widget', () => {
+    const config = ref({});
+    const isOnDashboard = ref(true);
+    const configUpdater = vi.fn((value) => {
+        config.value = value;
+    });
+    /** Like a dashboard: the page that is kept alive has the widget somewhere in it. */
+    const Dashboard = defineComponent({
+        setup: () => () =>
+            h('main', isOnDashboard.value ? [h(GroupEventTimeline, { config: config.value, configUpdater })] : [])
+    });
+    const header = (wrapper) => wrapper.findComponent(TimelineWidgetHeader);
+    const lastOptions = () => mocks.loadGroupEvents.mock.lastCall[1];
+
+    beforeEach(() => {
+        config.value = { zoom: '1h', onlyFollowed: false, withFeatured: false };
+        isOnDashboard.value = true;
+    });
+
+    it('shows the events around now, asked for once, without the toolbars of the page', async () => {
+        const wrapper = await open(Dashboard);
+        expect(mocks.loadGroupEvents).toHaveBeenCalledTimes(1);
+        expect(titles(wrapper)).toEqual(['live', 'next']);
+        expect(wrapper.find('input').exists()).toBe(false);
+        expect(wrapper.text()).not.toContain('Tools');
+        await wrapper.find('[data-event-id="live"]').trigger('click');
+        await flushPromises();
+        expect(sheet().textContent).toContain('Harbour Night');
+    });
+
+    it('loads also when it is added while the dashboard is open, and its clock runs', async () => {
+        isOnDashboard.value = false;
+        const wrapper = await open(Dashboard);
+        isOnDashboard.value = true;
+        await flushPromises();
+        expect(mocks.loadGroupEvents).toHaveBeenCalledTimes(1);
+        expect(wrapper.text()).toContain('Now 20:00');
+        vi.advanceTimersByTime(60_000);
+        await flushPromises();
+        expect(wrapper.text()).toContain('Now 20:01');
+    });
+
+    it('loads again when the dashboard is opened again, and is quiet while it is not', async () => {
+        const wrapper = await open(Dashboard);
+        isShown.value = false;
+        await flushPromises();
+        expect(vi.getTimerCount()).toBe(0);
+        isShown.value = true;
+        await flushPromises();
+        expect(mocks.loadGroupEvents).toHaveBeenCalledTimes(2);
+        mounted.splice(0);
+        wrapper.unmount();
+        // The end of a drag waits for a moment.
+        vi.advanceTimersByTime(0);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("starts with the panel's own choices, not with the setting of the page", async () => {
+        mocks.getBool.mockResolvedValue(true);
+        config.value = { zoom: '3h', onlyFollowed: true, withFeatured: false };
+        const wrapper = await open(Dashboard);
+        expect(header(wrapper).props('zoom')).toBe('3h');
+        expect(titles(wrapper)).toEqual(['next']);
+        expect(lastOptions()).toMatchObject({ withFeatured: false });
+        expect(mocks.getBool).not.toHaveBeenCalled();
+    });
+
+    it('keeps a choice in its panel and goes by it', async () => {
+        const wrapper = await open(Dashboard);
+        header(wrapper).vm.$emit('choose', { zoom: '6h' });
+        await flushPromises();
+        expect(config.value).toEqual({ zoom: '6h', onlyFollowed: false, withFeatured: false });
+        expect(header(wrapper).props('zoom')).toBe('6h');
+        // Only what changes the events asks for them.
+        expect(mocks.loadGroupEvents.mock.calls.every(([, options]) => !options.withFeatured)).toBe(true);
+
+        header(wrapper).vm.$emit('choose', { withFeatured: true });
+        await flushPromises();
+        expect(lastOptions()).toMatchObject({ withFeatured: true });
+        expect(mocks.setBool).not.toHaveBeenCalled();
+
+        header(wrapper).vm.$emit('choose', { onlyFollowed: true });
+        await flushPromises();
+        expect(titles(wrapper)).toEqual(['next']);
+    });
+
+    it('can show every event again when none is followed', async () => {
+        mocks.loadGroupEvents.mockImplementation(async () => answer({ followedIds: new Set() }));
+        config.value = { zoom: '1h', onlyFollowed: true, withFeatured: false };
+        const wrapper = await open(Dashboard);
+        expect(titles(wrapper)).toEqual([]);
+        await button(wrapper, 'Clear filters').trigger('click');
+        await flushPromises();
+        expect(config.value.onlyFollowed).toBe(false);
+        expect(titles(wrapper)).toEqual(['live', 'next']);
+    });
+
+    it('goes back to now and asks again from its header, which leads to the page', async () => {
+        const wrapper = await open(Dashboard);
+        await scrollDays(wrapper, 5);
+        expect(titles(wrapper)).toContain('later');
+        await button(wrapper, 'Now').trigger('click');
+        await flushPromises();
+        expect(titles(wrapper)).toEqual(['live', 'next']);
+        await button(wrapper, 'Refresh').trigger('click');
+        expect(lastOptions()).toMatchObject({ isForced: true });
+        await wrapper.find('.cursor-pointer').trigger('click');
+        expect(mocks.push).toHaveBeenCalledWith({ name: 'group-event-timeline' });
     });
 });
