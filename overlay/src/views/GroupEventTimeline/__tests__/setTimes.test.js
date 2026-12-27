@@ -487,6 +487,40 @@ describe('reading set times from a description', () => {
         expect(names(`Doors ${doors}\n23:30 One\n00:30 Two`)).toEqual(['One', 'Two']);
     });
 
+    it.each([
+        'UTC-10:00',
+        'UTC-11:00',
+        'UTC-12:00',
+        'UTC -10:00',
+        'UTC–10:00',
+        'GMT−10:00',
+        '(UTC-10:00)',
+        'UTC-9:30',
+        'UTC-9:00'
+    ])('reads the offset behind each time, not when a set ends, as %s', (zone) => {
+        const [, hours, minutes] = /(\d+):(\d+)/.exec(zone);
+        const startMs = Date.UTC(2026, 11, 26, 20 + Number(hours), Number(minutes));
+        const long = span('2026-12-26T18:00Z', '2026-12-27T12:00Z');
+        expect(parseSetTimes(`20:00 ${zone} A\n21:00 ${zone} B`, long).map((set) => set.startMs)).toEqual([
+            startMs,
+            startMs + 60 * 60_000
+        ]);
+    });
+
+    it('reads when a set ends behind UTC where the next one starts then', () => {
+        const day = span('2026-12-26T07:00Z', '2026-12-26T14:00Z');
+        const at = (text) =>
+            parseSetTimes(text, day).map(({ startMs, endMs }) =>
+                [startMs, endMs].map((ms) => new Date(ms).toISOString().slice(11, 16)).join('-')
+            );
+        expect(at('8:00 UTC-10:00 A\n10:00 UTC-12:00 B')).toEqual(['08:00-10:00', '10:00-12:00']);
+        expect(at('09:00 UTC-9:30 A\n9:30 UTC-10:00 B')).toEqual(['09:00-09:30', '09:30-10:00']);
+        const night = span('2026-12-27T05:00Z', '2026-12-27T10:00Z');
+        expect(names('20:00 UTC-10:00 A\n21:00 B\n22:00 C', night)).toEqual(['A', 'B', 'C']);
+        // One alone may be either, and is left out.
+        expect(at('8:00 UTC-10:00 A\n10:00 UTC B\n11:00 UTC C')).toEqual(['10:00-11:00', '11:00-14:00']);
+    });
+
     it('reads an offset like an end time where it stands behind each time', () => {
         const night = span('2026-12-27T03:00Z', '2026-12-27T09:00Z');
         const text = ['23:00', '01:00', '02:00', '03:00'].map((time, i) => `${time} UTC-5:00 Set ${i}`).join('\n');

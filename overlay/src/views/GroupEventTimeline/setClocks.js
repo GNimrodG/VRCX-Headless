@@ -51,7 +51,7 @@ const AHEAD = String.raw`\s?\+\s?\d{1,2}${PART_OF_HOUR}`;
  * After a time a minus may as well be the dash of a span, so there is no offset in `20:00 UTC-21:00 UTC`,
  * `8PM UTC-9PM` and `10:00 UTC - 2 Names`.
  */
-const BEHIND = String.raw`(?:(?:[-−]|\s[-−–])(?:0?\d|1[0-2](?!:))${PART_OF_HOUR}|–0?\d(?![\p{L}\d]|[:.]\d))${NO_TIME}`;
+const BEHIND = String.raw`\s?[-−–](?:0?\d|1[0-2])${PART_OF_HOUR}${NO_TIME}`;
 /** In a text a dash with spaces mostly goes on with something else: `UTC - 5 DJs`, `Doors 20:00 UTC - 02:00`. */
 const BEHIND_IN_TEXT = String.raw`(?:\s?[-−–]\d{1,2}${PART_OF_HOUR}|(?<!(?:\d|[aApP]\.?[mM])\s*\p{L}{3})\s[-−–]\s(?:0?\d|1[0-2])${PART_OF_HOUR}(?=\s*(?:[).,:;/]|$)))${NO_TIME}`;
 const NONE_IN_TEXT = String.raw`\s?(?:[-−–]|\+\s?)(?!\d{1,2}(?::\d{2}|\s*[aApP]\.?[mM]\b|\s+\p{L}))\d[\d:.]*`;
@@ -91,7 +91,8 @@ const NEXT_TIME = /[\s/|,()•·=&]*/y;
 /** `10PM until close` */
 const OPEN_END =
     /\s*(?:-\s*late|(?:until|till?|to)\s+(?:late|close|closing|(?:the\s)?end))(?=\s*(?:[^\p{L}\p{N}\s]|$))/iuy;
-const TIME_WITH_OFFSET = /(\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?)\s*(?:UTC|GMT)\s?([-−][1-9]:00)(?!\d)/gi;
+const TIME_WITH_OFFSET =
+    /(\d{1,2})(?:[:.](\d{2}))?(?:\s*[ap]\.?m\b\.?)?\s*[([]?(?:UTC|GMT)\s?[-−–](\d{1,2}:\d{2})(?!\d)/gi;
 const DISCORD_TIME = /<t:(\d{9,11})(?::\w)?>/y;
 /** Bullets, and the number of a line: `1. 20:00`. */
 const LINE_START = /[^\p{L}\p{N}<]*(?:\d{1,2}[.)]\s+)?[^\p{L}\p{N}<]*/uy;
@@ -120,7 +121,7 @@ const ONLY_A_DATE = /^\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\.?$/;
 class Reader {
     /**
      * @param {string} text
-     * @param {Set<string>} offsets That are no end of a set
+     * @param {Offsets} offsets
      */
     constructor(text, offsets) {
         this.text = text;
@@ -169,37 +170,66 @@ function commonOf(zones) {
     return different.size === 1 ? [...different][0] : null;
 }
 
+const withoutZero = (time) => time.replace(/^0(?=\d)/, '');
+
 /**
- * The offsets that stand behind different times in a text, so that they are not when a set ends.
+ * What the `9:00` of `8:00 UTC-9:00` is, which only the other lines say: an offset is behind different times, and when
+ * a set ends another one starts.
  *
+ * @typedef {{ repeated: Set<string>; areEnds: boolean }} Offsets
  * @param {string} text
- * @returns {Set<string>}
+ * @returns {Offsets}
  */
 export function offsetsIn(text) {
-    const firstTimes = new Map();
-    const offsets = new Set();
-    for (const [, time, offset] of text.matchAll(TIME_WITH_OFFSET)) {
-        if (!firstTimes.has(offset)) {
-            firstTimes.set(offset, time);
-        } else if (firstTimes.get(offset) !== time) {
-            offsets.add(offset);
-        }
+    const timesOf = new Map();
+    const times = new Set();
+    for (const [, hour, minute = '00', offset] of text.matchAll(TIME_WITH_OFFSET)) {
+        const time = withoutZero(`${hour}:${minute}`);
+        const key = withoutZero(offset);
+        times.add(time);
+        timesOf.set(key, (timesOf.get(key) ?? new Set()).add(time));
     }
-    return offsets;
+    const offsets = [...timesOf.keys()];
+    return {
+        repeated: new Set(offsets.filter((offset) => timesOf.get(offset).size > 1)),
+        areEnds: offsets.length > 1 && offsets.some((offset) => times.has(offset))
+    };
 }
 
-/** Whether the offset of `8:00 UTC-9:00` may as well be when a set ends. */
-const mayBeEnd = ({ groups: { offset } }, hour) => {
-    const [, end] = /^[-−]([1-9]):00$/.exec(offset ?? '') ?? [];
-    return end !== undefined && [1, 2, 3].includes((Number(end) - hour + 24) % 12);
-};
+/**
+ * @param {string | undefined} offset
+ * @param {number} hour Of the time before it
+ * @param {Offsets} offsets
+ * @returns {'offset' | 'end' | 'unclear'}
+ */
+function kindOf(offset, hour, { repeated, areEnds }) {
+    const [, said, end, minute] = /^\s?[-−–]((\d{1,2}):(\d{2}))$/.exec(offset ?? '') ?? [];
+    if (!said) {
+        return 'offset';
+    }
+    const isRepeated = repeated.has(withoutZero(said));
+    if (areEnds) {
+        return isRepeated ? 'unclear' : 'end';
+    }
+    // `20:00 UTC-10:00` would be 14 hours, but `10:00 UTC-1:00` may be three.
+    const hours = (Number(end) - hour + 24) % (hour > 12 ? 24 : 12);
+    const mayBeEnd = hours <= 3 && (hours > 0 || minute !== '00');
+    return mayBeEnd && !isRepeated ? 'unclear' : 'offset';
+}
 
 /** @returns {Zone | undefined} */
 function readZone(reader, hour) {
     const zones = [];
     for (let match = reader.take(ZONE); match; match = reader.take(SECOND_ZONE)) {
-        const isUnclear = mayBeEnd(match, hour) && !reader.offsets.has(match.groups.offset.trim());
-        zones.push(isUnclear ? null : zoneOf(match));
+        const { offset } = match.groups;
+        // In brackets there is no end: `20:00 (UTC-10:00)`.
+        const kind = /[([]/.test(match[0]) ? 'offset' : kindOf(offset, hour, reader.offsets);
+        if (kind === 'end') {
+            reader.at -= offset.length;
+            zones.push('UTC');
+            break;
+        }
+        zones.push(kind === 'unclear' ? null : zoneOf(match));
         reader.take(CLOSING);
     }
     if (zones.length) {
@@ -317,10 +347,10 @@ function pickSpan(spans) {
 
 /**
  * @param {string} line
- * @param {Set<string>} [offsets] What `offsetsIn` has found in the whole text
+ * @param {Offsets} [offsets] What `offsetsIn` has found in the whole text
  * @returns {Line | null} Nothing for one that does not start with a time and go on with a name
  */
-export function readLine(line, offsets = new Set()) {
+export function readLine(line, offsets = offsetsIn(line)) {
     const reader = new Reader(line, offsets);
     reader.take(LINE_START);
     const spans = [];
