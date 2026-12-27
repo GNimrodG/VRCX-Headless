@@ -2606,6 +2606,11 @@ html[data-ui='new'].dark .x-container {
     min-width: 0;
 }
 
+/* What it says once used ("Requested", "With you") is there to be read. */
+[data-ui='new'] .user-dialog-scrollbars .profile-main-action:disabled {
+    opacity: 0.8;
+}
+
 /* Upstream fills the star of a favourite with the profile's colour, inline. */
 [data-ui='new'] .user-dialog-scrollbars .pt-15 button.border-muted-foreground\/30\!:not(.bg-destructive) {
     border-width: 0;
