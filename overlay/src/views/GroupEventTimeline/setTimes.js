@@ -129,6 +129,12 @@ class LineUp {
             .sort((a, b) => a - b);
     }
 
+    /** A time is before the event only when it is not soon after its start too, as in the hour that comes twice. */
+    afterStart(ms, moments) {
+        const again = moments.find((moment) => moment > ms);
+        return ms < this.startMs && again >= this.earliestMs && again - ms < DAY / 2 ? again : ms;
+    }
+
     /**
      * Below the heading of a day each set comes after the one before it, whether they are in the event or not: the
      * `00:00` after a `22:00` that is too late for the event is too late as well.
@@ -144,6 +150,7 @@ class LineUp {
         if (this.firstMs === undefined && nextMs < Math.min(this.endMs, this.previousMs + DAY + MORNING * 60_000)) {
             ms = nextMs;
         }
+        ms = this.afterStart(ms, later);
         this.previousMs = ms;
         this.firstMs ??= ms;
         return ms >= this.earliestMs && ms < this.endMs ? ms : undefined;
@@ -156,11 +163,7 @@ class LineUp {
         }
         const moments = this.isElsewhere ? [] : this.momentsOf(clock);
         const later = moments.filter((ms) => ms >= this.previousMs);
-        let [ms] = later;
-        // Before the event only when it is not soon after its start too, as in the hour that comes twice.
-        if (ms < this.startMs && later[1] - ms < DAY / 2) {
-            ms = later[1];
-        }
+        let ms = this.afterStart(later[0], later);
         // Out of order it is still clear where a time comes only once, unless a heading says another day.
         if (ms === undefined && !this.isDaySaid && moments.at(-1) - moments[0] < DAY / 2) {
             ms = moments.find((moment) => moment >= this.startMs) ?? moments[0];

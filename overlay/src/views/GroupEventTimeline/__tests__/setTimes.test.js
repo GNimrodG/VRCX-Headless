@@ -666,6 +666,16 @@ describe('reading set times from a description', () => {
             expect(starts(text, '2026-11-01T05:00Z', '2026-11-01T09:00Z')).toEqual(['05:30', '07:30']);
         });
 
+        it.each([
+            ['06:00', ['06:30', '07:30']],
+            ['05:00', ['05:30', '07:30']],
+            // The first time the clock shows 1:30 is too early for this event, the second is not.
+            ['07:00', ['06:30', '07:30']]
+        ])('does so below the heading of a day too, from %s', (from, expected) => {
+            const text = 'Sunday\n1:30 AM ET - One\n2:30 AM ET - Two';
+            expect(starts(text, `2026-11-01T${from}Z`, '2026-11-01T09:00Z')).toEqual(expected);
+        });
+
         it('goes through the hour twice when the sets do', () => {
             const text = '1:00 AM ET - One\n1:30 AM ET - Two\n1:00 AM ET - Three\n1:30 AM - 1:45 AM ET - Four';
             const sets = parseSetTimes(text, span('2026-11-01T05:00Z', '2026-11-01T08:00Z'));
