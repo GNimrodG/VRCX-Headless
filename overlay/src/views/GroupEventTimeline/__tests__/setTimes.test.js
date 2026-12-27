@@ -676,6 +676,35 @@ describe('reading set times from a description', () => {
             expect(starts(text, `2026-11-01T${from}Z`, '2026-11-01T09:00Z')).toEqual(expected);
         });
 
+        it.each([
+            ['ends before the hour comes again', '06:15', ['05:30', '05:45']],
+            ['ends between two sets of the second time round', '06:40', ['05:30', '05:45']],
+            ['has room for both the second time round', '07:15', ['06:30', '06:45']]
+        ])('reads the whole list the same time round when the event %s', (_, to, expected) => {
+            const text = '1:30 AM ET - One\n1:45 AM ET - Two';
+            const setsIn = (list) => parseSetTimes(list, span('2026-11-01T05:45Z', `2026-11-01T${to}Z`));
+            for (const list of [text, `Sunday\n${text}`]) {
+                expect(setsIn(list).map(({ name }) => name)).toEqual(['One', 'Two']);
+                expect(starts(list, '2026-11-01T05:45Z', `2026-11-01T${to}Z`)).toEqual(expected);
+            }
+        });
+
+        it('does not tear apart a list that starts before the hour that comes twice', () => {
+            const text = '12:45 AM ET - One\n1:05 AM ET - Two\n1:25 AM ET - Three';
+            for (const list of [text, `Sunday\n${text}`]) {
+                const all = ['04:45', '05:05', '05:25'];
+                expect(starts(list, '2026-11-01T05:10Z', '2026-11-01T08:00Z')).toEqual(all);
+            }
+        });
+
+        it('goes through the hour twice when the sets do, also from just before the event', () => {
+            const text = '1:00 AM ET - One\n1:30 AM ET - Two\n1:00 AM ET - Three\n1:30 AM ET - Four';
+            for (const list of [text, `Sunday\n${text}`]) {
+                const all = ['05:00', '05:30', '06:00', '06:30'];
+                expect(starts(list, '2026-11-01T05:15Z', '2026-11-01T08:00Z')).toEqual(all);
+            }
+        });
+
         it('goes through the hour twice when the sets do', () => {
             const text = '1:00 AM ET - One\n1:30 AM ET - Two\n1:00 AM ET - Three\n1:30 AM - 1:45 AM ET - Four';
             const sets = parseSetTimes(text, span('2026-11-01T05:00Z', '2026-11-01T08:00Z'));

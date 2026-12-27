@@ -52,9 +52,14 @@ class LineUp {
     /**
      * @param {{ startMs: number; endMs: number }} span
      * @param {(clock: Clock) => Clock[]} readingsOf What a time may be
+     * @param {{ mayMoveOn: boolean }} options Whether a set may take the second time round of an hour that comes twice
      */
-    constructor({ startMs, endMs }, readingsOf) {
+    constructor({ startMs, endMs }, readingsOf, { mayMoveOn }) {
         this.readingsOf = readingsOf;
+        this.mayMoveOn = mayMoveOn;
+        this.hasMovedOn = false;
+        /** How many sets are in the event, each after the one before it. */
+        this.inOrder = 0;
         this.startMs = startMs;
         this.endMs = endMs;
         this.earliestMs = startMs - EARLY_MS;
@@ -129,10 +134,18 @@ class LineUp {
             .sort((a, b) => a - b);
     }
 
-    /** A time is before the event only when it is not soon after its start too, as in the hour that comes twice. */
+    /**
+     * The first set of a list is before the event only when its time is not soon after the start too, as in the hour
+     * that comes twice. The sets after it follow it.
+     */
     afterStart(ms, moments) {
         const again = moments.find((moment) => moment > ms);
-        return ms < this.startMs && again >= this.earliestMs && again - ms < DAY / 2 ? again : ms;
+        const isFirst = this.firstMs === undefined || this.previousMs < this.earliestMs;
+        if (this.mayMoveOn && isFirst && ms < this.startMs && again >= this.earliestMs && again - ms < DAY / 2) {
+            this.hasMovedOn = true;
+            return again;
+        }
+        return ms;
     }
 
     /**
@@ -153,7 +166,11 @@ class LineUp {
         ms = this.afterStart(ms, later);
         this.previousMs = ms;
         this.firstMs ??= ms;
-        return ms >= this.earliestMs && ms < this.endMs ? ms : undefined;
+        if (ms < this.earliestMs || ms >= this.endMs) {
+            return undefined;
+        }
+        this.inOrder++;
+        return ms;
     }
 
     /** @returns {number | undefined} When a set starts; nothing when it is not in the event */
@@ -164,6 +181,9 @@ class LineUp {
         const moments = this.isElsewhere ? [] : this.momentsOf(clock);
         const later = moments.filter((ms) => ms >= this.previousMs);
         let ms = this.afterStart(later[0], later);
+        if (ms !== undefined) {
+            this.inOrder++;
+        }
         // Out of order it is still clear where a time comes only once, unless a heading says another day.
         if (ms === undefined && !this.isDaySaid && moments.at(-1) - moments[0] < DAY / 2) {
             ms = moments.find((moment) => moment >= this.startMs) ?? moments[0];
@@ -244,8 +264,6 @@ export function parseSetTimes(description, span, title) {
     const commonZone = zoneOfText(rows, allLines, span.startMs);
     const clockOf = (clock, zone) => ({ zone, ...definedOf(clock) });
     const readingsOf = readingsIn(allLines.map(({ start }) => clockOf(start, commonZone)));
-    const lineUp = new LineUp(span, readingsOf);
-    const sets = [];
     const readSection = ({ heading, lines }, index) => {
         const readable = lines
             .map((line) => ({ ...line, clock: clockOf(line.start, commonZone) }))
@@ -261,18 +279,31 @@ export function parseSetTimes(description, span, title) {
         return [];
     }
     const days = daysOf(dated, span, title);
-    for (const section of timed) {
-        const { readable, first } = section;
-        if (first) {
-            lineUp.startSection(first.clock, days[dated.indexOf(section)], section);
-        }
-        for (const { clock, end, name, note } of readable) {
-            const startMs = lineUp.place(clock);
-            if (startMs !== undefined) {
-                const ends = end ? readingsOf(clockOf(end, clock.zone)) : [];
-                const moments = ends.flatMap((reading) => momentsOf(reading, startMs + 1, startMs + DAY));
-                addSet(sets, { startMs, saidEnd: moments.length ? Math.min(...moments) : undefined, name, note });
+    const readSets = (options) => {
+        const lineUp = new LineUp(span, readingsOf, options);
+        const sets = [];
+        for (const section of timed) {
+            const { readable, first } = section;
+            if (first) {
+                lineUp.startSection(first.clock, days[dated.indexOf(section)], section);
             }
+            for (const { clock, end, name, note } of readable) {
+                const startMs = lineUp.place(clock);
+                if (startMs !== undefined) {
+                    const ends = end ? readingsOf(clockOf(end, clock.zone)) : [];
+                    const moments = ends.flatMap((reading) => momentsOf(reading, startMs + 1, startMs + DAY));
+                    addSet(sets, { startMs, saidEnd: moments.length ? Math.min(...moments) : undefined, name, note });
+                }
+            }
+        }
+        return { lineUp, sets };
+    };
+    let { lineUp, sets } = readSets({ mayMoveOn: true });
+    if (lineUp.hasMovedOn) {
+        // The list as a whole is in the first time round of the hour when more of it fits there.
+        const first = readSets({ mayMoveOn: false });
+        if (first.lineUp.inOrder > lineUp.inOrder) {
+            ({ sets } = first);
         }
     }
     if (sets.length < MIN_SETS) {
