@@ -112,6 +112,12 @@ A PATCH republishes the image unchanged apart from its web bundle. Nobody needs 
 - **Timeouts**: jobs have `timeout-minutes` at ~4x the slowest successful run (desktop legs 15 Linux / 25 win-x64 / 40 win-arm64, publish 10, server tests 10, image build 30), and the .NET restore/build steps 10 minutes. If a leg legitimately slows, raise its matrix `timeout` rather than removing it.
 - A tag run can restore only the caches saved on the default branch, so the desktop builds of a release usually start cold.
 
+## Dependency updates
+
+- **GitHub Actions and the .NET test packages**: Dependabot (`.github/dependabot.yml`) opens one grouped pull request for each, for versions at least 14 days old. `NLog` and `Newtonsoft.Json` are excluded: they follow upstream's.
+- **npm**: no update bot. `pnpm-lock.yaml` also covers `vrcx-patched/`, which is generated and git-ignored; a bot's checkout lacks it, so the lockfile it writes loses the client's dependencies. Most versions are upstream's and arrive with a sync. For a security fix, use Dependabot alerts or `pnpm audit`, then raise the version by hand: an entry in `overrides` in `pnpm-workspace.yaml` for a transitive dependency, and `pnpm install` in a prepared checkout. Keep Dependabot security updates off in the repository settings: their npm pull requests have the same lockfile problem.
+- **Container base image**: `node:24-alpine` is a moving tag, so there is nothing to update between Node majors.
+
 ## Releasing from another repository
 
 A fork of this repository can publish its own releases with the same workflows:
