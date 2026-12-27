@@ -115,9 +115,8 @@ describe('reading set times from a description', () => {
             expect(starts(`${heading}\n20:00 One\n21:00 Two`)).toEqual(['01:00 One', '02:00 Two']);
         });
 
-        it('is left out where the dash may be of a span, or of a sentence', () => {
+        it('is none where the dash is of a sentence', () => {
             expect(starts('20:00 One\n21:00 Two\nUTC - 5 DJs')).toEqual(['20:00 One', '21:00 Two']);
-            expect(starts('20:00 UTC One\n8:00 UTC-9:00 Two\n22:00 UTC Three')).toEqual(['20:00 One', '22:00 Three']);
         });
 
         it('is taken for the lines without one when others have it', () => {
@@ -452,6 +451,30 @@ describe('reading set times from a description', () => {
         expect(short(found).map(([start]) => start)).toEqual(['2026-07-04T00:00', '2026-07-05T00:00']);
     });
 
+    it('starts each stage of a day over, also after midnight', () => {
+        const day = (name) => `${name}\nRoom 1\n22:00 UTC A\n00:00 UTC B\nRoom 2\n22:00 UTC C\n01:00 UTC D`;
+        const weekend = span('2026-12-25T22:00Z', '2026-12-27T03:00Z');
+        expect(
+            short(parseSetTimes(`${day('Friday')}\n${day('Saturday')}`, weekend)).map(([start, name]) => [
+                start.slice(8),
+                name
+            ])
+        ).toEqual([
+            ['25T22:00', 'A & C'],
+            ['26T00:00', 'B'],
+            ['26T01:00', 'D'],
+            ['26T22:00', 'A & C'],
+            ['27T00:00', 'B'],
+            ['27T01:00', 'D']
+        ]);
+    });
+
+    it('leaves out what comes after midnight on another night too', () => {
+        const friday = span('2026-12-25T22:00Z', '2026-12-26T02:00Z');
+        const text = 'Friday\n22:00 UTC A\n00:00 UTC B\nSaturday\n22:00 UTC C\n00:00 UTC D';
+        expect(names(text, friday)).toEqual(['A', 'B']);
+    });
+
     it('takes the day in the other zone where it is one of the event only there', () => {
         const evening = span('2026-12-26T23:00Z', '2026-12-27T04:00Z');
         const text = 'Sunday, 27 December\n6PM EST / 00:00 CET - A\n7PM EST / 01:00 CET - B';
@@ -507,18 +530,23 @@ describe('reading set times from a description', () => {
         ]);
     });
 
-    it('reads when a set ends behind UTC where the next one starts then', () => {
-        const day = span('2026-12-26T07:00Z', '2026-12-26T14:00Z');
-        const at = (text) =>
-            parseSetTimes(text, day).map(({ startMs, endMs }) =>
-                [startMs, endMs].map((ms) => new Date(ms).toISOString().slice(11, 16)).join('-')
-            );
-        expect(at('8:00 UTC-10:00 A\n10:00 UTC-12:00 B')).toEqual(['08:00-10:00', '10:00-12:00']);
-        expect(at('09:00 UTC-9:30 A\n9:30 UTC-10:00 B')).toEqual(['09:00-09:30', '09:30-10:00']);
-        const night = span('2026-12-27T05:00Z', '2026-12-27T10:00Z');
-        expect(names('20:00 UTC-10:00 A\n21:00 B\n22:00 C', night)).toEqual(['A', 'B', 'C']);
-        // One alone may be either, and is left out.
-        expect(at('8:00 UTC-10:00 A\n10:00 UTC B\n11:00 UTC C')).toEqual(['10:00-11:00', '11:00-14:00']);
+    it.each(['Line-up (PT)', 'Schedule: PT', 'Times in PT'])('finds the short name of a zone, as %s', (heading) => {
+        const night = span('2026-12-22T05:00Z', '2026-12-22T09:00Z');
+        expect(names(`${heading}\n9:00 PM | One\n10:00 PM | Two`, night)).toEqual(['One', 'Two']);
+    });
+
+    it('reads times in two offsets, whatever the hours are', () => {
+        const night = span('2026-12-26T21:00Z', '2026-12-27T01:00Z');
+        const text = '5PM UTC-5:00 / 4PM UTC-6:00 A\n6PM UTC-5:00 / 5PM UTC-6:00 B';
+        expect(short(parseSetTimes(text, night)).map(([start]) => start.slice(8))).toEqual(['26T22:00', '26T23:00']);
+    });
+
+    it('reads when a set ends behind UTC where that is no offset', () => {
+        const day = span('2026-12-26T07:00Z', '2026-12-26T23:00Z');
+        const ends = (text) => parseSetTimes(text, day).map(({ endMs }) => new Date(endMs).toISOString().slice(11, 16));
+        expect(ends('20:00 UTC-21:00 A\n21:00 UTC-22:00 B')).toEqual(['21:00', '22:00']);
+        expect(ends('8PM UTC-9PM A\n9PM UTC-10PM B')).toEqual(['21:00', '22:00']);
+        expect(ends('8:00 UTC-9:00 UTC A\n9:00 UTC-10:00 UTC B')).toEqual(['09:00', '10:00']);
     });
 
     it('reads an offset like an end time where it stands behind each time', () => {

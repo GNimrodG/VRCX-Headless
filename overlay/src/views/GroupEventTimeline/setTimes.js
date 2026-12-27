@@ -10,7 +10,6 @@ import {
     hasZone,
     isEarlierInDay,
     momentsOf,
-    offsetsIn,
     readingsIn,
     readLine,
     startOfDay,
@@ -33,9 +32,8 @@ function readSections(text) {
     const sections = [];
     const rows = [];
     let heading = [];
-    const offsets = offsetsIn(text);
     for (const row of text.split(/\r?\n/).filter((line) => line.trim())) {
-        const line = readLine(row, offsets);
+        const line = readLine(row);
         if (!line) {
             heading.push(row);
             rows.push(row);
@@ -94,7 +92,7 @@ class LineUp {
             this.startDay(day, zone, isStage);
         } else if (this.firstMs !== undefined) {
             this.hasStages = true;
-            if ((isStage || (mayBeOtherStage && this.isStageLikely(clock))) && this.isEarlier(clock)) {
+            if (isStage || (mayBeOtherStage && this.isStageLikely(clock) && this.isEarlier(clock))) {
                 this.previousMs = this.stageFromMs;
                 this.firstMs = undefined;
             }
@@ -105,7 +103,7 @@ class LineUp {
         this.previousMs =
             day === 'next'
                 ? Math.max(this.previousMs, startOfDay(zone, dayOf(zone, this.firstMs ?? this.earliestMs - DAY) + 1))
-                : Math.max(this.earliestMs, startOfDay(zone, day));
+                : startOfDay(zone, day);
         // Stages inside a day are lists of that day; days inside a stage are not.
         this.stageFromMs = this.hasStages || isStage ? this.previousMs : this.earliestMs;
         this.firstMs = undefined;
@@ -131,8 +129,31 @@ class LineUp {
             .sort((a, b) => a - b);
     }
 
+    /**
+     * Below the heading of a day each set comes after the one before it, whether they are in the event or not: the
+     * `00:00` after a `22:00` that is too late for the event is too late as well.
+     */
+    placeInDay(clock) {
+        const toMs = Math.max(this.endMs, this.previousMs) + 2 * DAY;
+        const later = this.readingsOf(clock)
+            .flatMap((reading) => momentsOf(reading, this.previousMs, toMs))
+            .sort((a, b) => a - b);
+        let [ms] = later;
+        // `Friday` may start with the `00:30` of that night.
+        const nextMs = later.find((moment) => moment >= this.earliestMs);
+        if (this.firstMs === undefined && nextMs < Math.min(this.endMs, this.previousMs + DAY + MORNING * 60_000)) {
+            ms = nextMs;
+        }
+        this.previousMs = ms;
+        this.firstMs ??= ms;
+        return ms >= this.earliestMs && ms < this.endMs ? ms : undefined;
+    }
+
     /** @returns {number | undefined} When a set starts; nothing when it is not in the event */
     place(clock) {
+        if (this.isDaySaid && !this.isElsewhere && !('ms' in clock)) {
+            return this.placeInDay(clock);
+        }
         const moments = this.isElsewhere ? [] : this.momentsOf(clock);
         const later = moments.filter((ms) => ms >= this.previousMs);
         let [ms] = later;
